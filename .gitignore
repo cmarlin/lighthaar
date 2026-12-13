@@ -39,3 +39,9 @@ _UpgradeReport_Files
 ipch
 *.zip
 *.avi
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# CMake build trees
+/build*/
