@@ -13,9 +13,28 @@ heavy search.
 - **GStreamer plugin**: `lighthaarenc` / `lighthaardec`
   (`video/x-raw,format=I420` <-> `video/x-lighthaar`).
 
+LightHaar is also a **testbed**: a simple base that keeps the classic
+stages of video coding, so that "different" ideas can be plugged in and
+measured. Each stage has a simple reference implementation; a variant sits
+next to it, chosen in the encoder configuration (an "experimental profile"
+byte in the header lets the decoder follow). A variant becomes the
+reference only if the benchmark shows a clear gain: the reference stays the
+simplest. The bitstream stays free until 1.0.
+
+| Stage | Today | Ideas to try |
+|---|---|---|
+| Prediction | none (I) / previous frame (P) | integer-pel block MC, OBMC, LL-only prediction |
+| Transform | full-frame 5/3 lifting | tiles, line-based lifting, Haar, integer 9/7, fewer vertical levels |
+| Quantisation | dead zone, step per band | perceptual weights, per-block adaptation |
+| Entropy | binary range coder, neighbour contexts | Golomb, rANS (more parallel), other contexts |
+| Stream layout | band after band | precincts, tiles, independent chunks for the GPU |
+
 ## Next
 
 1. **Quality measurements**
+   - First a benchmark tool of our own (C++, no ffmpeg needed): size, PSNR,
+     speed, peak memory and rate-distortion curves for each variant at the
+     same quant on the same sequences. Every experiment below relies on it.
    - SSIM in the tool (`--ssim`, luma, 8x8 windows), next to `--psnr`.
    - Benchmark script with ffmpeg (PSNR, SSIM, VMAF) on the Xiph test
      sequences: rate-distortion curves against MJPEG, JPEG 2000 and VC-2,
@@ -32,6 +51,13 @@ heavy search.
      which matters for the Saturn.
    - Measure full frame against tiles of 32, 64 and 128: size and PSNR at the
      same quant, visible tile edges at low rate, speed, peak memory.
+   - Third variant to measure: line-based lifting (Chrysafis-Ortega). The
+     5/3 inverse only needs about 3-4 lines per level, levels pipelined:
+     each coefficient read once, each pixel written once, no tile edges.
+     It needs a precinct-ordered stream (groups of lines of every band,
+     interleaved in the order the inverse consumes them, as in JPEG XS):
+     today band after band forces a full coefficient buffer. Less natural
+     on a GPU (slices bring horizontal edges back).
    - Alternatives to keep in mind: line-based transform (JPEG XS style, no
      tile edges, rolling buffer of a few lines per level); a light filter on
      tile edges if they show. No VP8-style dependencies between blocks.
@@ -45,6 +71,10 @@ heavy search.
      still integer-pel), which avoids the block edges that wavelets code
      badly.
    - Intra/inter choice per block. I and P frames only, no B frames.
+   - Test case: a scrolling pattern (`videotestsrc pattern=smpte
+     horizontal-speed=2`). Without MC it shows ghost edges and pumping at
+     each key frame; with a (2, 0) vector per block the residual is almost
+     zero. Measure rate and PSNR before and after.
    - No sub-pixel search.
 
 4. **Target platform tests**: check that the decoder really suits small and
