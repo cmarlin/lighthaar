@@ -11,6 +11,7 @@ endif()
 
 option(LH_BUILD_TESTS "Build the unit tests" ON)
 option(LH_BUILD_TOOLS "Build the lighthaar command line tool" ON)
+option(LH_BUILD_GSTREAMER "Build the GStreamer plugin" ON)
 option(LH_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 if(MSVC)
@@ -49,6 +50,23 @@ if(LH_BUILD_TOOLS)
   install(TARGETS lighthaar-tool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
+# GStreamer plugin: a module loaded by GStreamer from its plugin directory.
+if(LH_BUILD_GSTREAMER)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(GST QUIET IMPORTED_TARGET gstreamer-1.0 gstreamer-base-1.0 gstreamer-video-1.0)
+  endif()
+  if(TARGET PkgConfig::GST)
+    add_library(gstlighthaar MODULE gst/gstlighthaar.c gst/gstlighthaarenc.c)
+    target_link_libraries(gstlighthaar PRIVATE lighthaar PkgConfig::GST)
+    set_target_properties(gstlighthaar PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    install(TARGETS gstlighthaar LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/gstreamer-1.0)
+  else()
+    message(STATUS "GStreamer 1.0 development files not found: the GStreamer plugin is not built")
+  endif()
+endif()
+
 if(LH_BUILD_TESTS)
   enable_testing()
   foreach(name test_wavelet test_rangecoder test_codec test_y4m test_ivf)
@@ -68,5 +86,29 @@ if(LH_BUILD_TESTS)
     target_compile_definitions(test_tool PRIVATE LIGHTHAAR_BIN="$<TARGET_FILE:lighthaar-tool>")
     add_dependencies(test_tool lighthaar-tool)
     add_test(NAME test_tool COMMAND test_tool ${CMAKE_CURRENT_BINARY_DIR})
+  endif()
+  # The GStreamer test loads the plugin built above, not the installed one:
+  # it needs its directory and a registry of its own.
+  if(TARGET gstlighthaar AND LH_BUILD_GSTREAMER)
+    pkg_check_modules(GST_CHECK QUIET IMPORTED_TARGET gstreamer-check-1.0)
+    if(TARGET PkgConfig::GST_CHECK)
+      # Only our plugin is loaded: an empty system plugin directory keeps the
+      # test independent of the installed plugins (some of which leak when
+      # scanned under ASan).
+      file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/gst-no-system-plugins)
+      add_executable(test_gst_enc tests/gst/test_gst_enc.c)
+      target_link_libraries(test_gst_enc PRIVATE lighthaar PkgConfig::GST PkgConfig::GST_CHECK)
+      target_include_directories(test_gst_enc PRIVATE lib/include)
+      set_target_properties(test_gst_enc PROPERTIES
+        C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+      add_dependencies(test_gst_enc gstlighthaar)
+      add_test(NAME test_gst_enc COMMAND test_gst_enc)
+      # GST_REGISTRY_FORK=no: scan plugins in the test process itself; the
+      # separate gst-plugin-scanner cannot load a plugin built with ASan.
+      set_tests_properties(test_gst_enc PROPERTIES ENVIRONMENT
+        "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/gst/lsan.supp;GST_REGISTRY_FORK=no;GST_PLUGIN_PATH=${CMAKE_CURRENT_BINARY_DIR};GST_REGISTRY=${CMAKE_CURRENT_BINARY_DIR}/gst-registry.bin;GST_PLUGIN_SYSTEM_PATH_1_0=${CMAKE_CURRENT_BINARY_DIR}/gst-no-system-plugins")
+    else()
+      message(STATUS "GStreamer check library not found: the GStreamer plugin test is not built")
+    endif()
   endif()
 endif()

@@ -109,10 +109,33 @@ exactly the picture size of the IVF header, and the decoder never allocates
 more than that: a forged or corrupt frame is refused with
 `frame N: picture size WxH differs from the IVF header`.
 
+## GStreamer plugin
+
+Built when the GStreamer development files are found (`gstreamer-1.0`,
+`gstreamer-base-1.0`, `gstreamer-video-1.0`; option `-DLH_BUILD_GSTREAMER`).
+It provides `lighthaarenc`: `video/x-raw,format=I420` to `video/x-lighthaar`,
+one packet per frame, key frames flagged (no `DELTA_UNIT`).
+
+- `quant` (0..255, default 8, 0 = lossless) and `intra-period` (default 12).
+  A change takes effect at the next format change or forced key frame.
+- Upstream force-key-unit events and flushes (seeks) start a new key frame.
+- Input rows may be longer than the picture (`GstVideoMeta`).
+
+The decoder element `lighthaardec` is the next step.
+
+```sh
+GST_PLUGIN_PATH=build gst-launch-1.0 videotestsrc num-buffers=100 ! \
+  video/x-raw,format=I420,width=640,height=480 ! lighthaarenc quant=8 ! fakesink
+```
+
+The plugin test (`test_gst_enc`, needs `gstreamer-check-1.0`) loads only the
+plugin from the build tree, with its own registry.
+
 ## Layout
 
 - `lib/include/lighthaar/lighthaar.h` public API
 - `lib/src/` codec, wavelet, quantisation and coefficient coding, range coder
+- `gst/` the GStreamer plugin
 - `tools/` the `lighthaar` command line tool: Y4M and IVF stream readers and
   writers
 - `tests/` unit and integration tests (CTest)

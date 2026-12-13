@@ -1,0 +1,4 @@
+# LeakSanitizer suppressions for the GStreamer tests.
+# GLib allocates global state in its library constructor (run by _dl_init)
+# and never frees it: not a leak of LightHaar.
+leak:libglib-2.0.so
