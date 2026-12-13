@@ -121,15 +121,24 @@ one packet per frame, key frames flagged (no `DELTA_UNIT`).
 - Upstream force-key-unit events and flushes (seeks) start a new key frame.
 - Input rows may be longer than the picture (`GstVideoMeta`).
 
-The decoder element `lighthaardec` is the next step.
+And `lighthaardec`, back to `video/x-raw,format=I420`:
+
+- the input caps give the largest packet accepted (checked before any
+  allocation); a packet of another size is a fatal error;
+- inter packets without a reference (stream joined mid-group, after a seek)
+  are dropped until the next key frame;
+- a damaged packet is dropped and counted against `max-errors`.
+
+Watch a stream go through the codec:
 
 ```sh
-GST_PLUGIN_PATH=build gst-launch-1.0 videotestsrc num-buffers=100 ! \
-  video/x-raw,format=I420,width=640,height=480 ! lighthaarenc quant=8 ! fakesink
+GST_PLUGIN_PATH=build gst-launch-1.0 videotestsrc pattern=ball ! \
+  video/x-raw,format=I420,width=640,height=480 ! \
+  lighthaarenc quant=16 ! lighthaardec ! videoconvert ! autovideosink
 ```
 
-The plugin test (`test_gst_enc`, needs `gstreamer-check-1.0`) loads only the
-plugin from the build tree, with its own registry.
+The plugin tests (`test_gst_enc`, `test_gst_dec`, need `gstreamer-check-1.0`)
+load only the plugin from the build tree, with their own registry.
 
 ## Layout
 

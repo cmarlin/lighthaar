@@ -1,10 +1,12 @@
 /* LightHaar - a small wavelet video codec.
  * Copyright (c) 2012-2026 Cyril Marlin and Mathieu Legris. MIT licence, see LICENSE.
  *
- * GStreamer plugin: lighthaarenc (video/x-raw I420 to video/x-lighthaar).
+ * GStreamer plugin: lighthaarenc (video/x-raw I420 to video/x-lighthaar) and
+ * lighthaardec (back).
  */
 #include <gst/gst.h>
 
+#include "gstlighthaardec.h"
 #include "gstlighthaarenc.h"
 
 #define LH_STR_(x) #x
@@ -19,7 +21,8 @@ plugin_init (GstPlugin * plugin)
     if (!gst_element_register (plugin, "lighthaarenc", GST_RANK_PRIMARY, GST_TYPE_LIGHTHAAR_ENC))
         return FALSE;
 
-    /* lighthaardec (video/x-lighthaar to video/x-raw) is registered here. */
+    if (!gst_element_register (plugin, "lighthaardec", GST_RANK_PRIMARY, GST_TYPE_LIGHTHAAR_DEC))
+        return FALSE;
 
     return TRUE;
 }

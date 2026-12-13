@@ -10,17 +10,17 @@ heavy search.
   quantisation, adaptive range coder, intra and frame-difference inter frames,
   validated packets, CMake + CTest, clean under ASan/UBSan.
 - **Command line tool**: `lighthaar encode/decode/info`, Y4M <-> IVF, PSNR.
+- **GStreamer plugin**: `lighthaarenc` / `lighthaardec`
+  (`video/x-raw,format=I420` <-> `video/x-lighthaar`).
 
 ## Next
 
-1. **GStreamer plugin**: `lighthaarenc` / `lighthaardec` elements
-   (`video/x-raw,format=I420` <-> `video/x-lighthaar`).
-2. **Quality measurements**
+1. **Quality measurements**
    - SSIM in the tool (`--ssim`, luma, 8x8 windows), next to `--psnr`.
    - Benchmark script with ffmpeg (PSNR, SSIM, VMAF) on the Xiph test
      sequences: rate-distortion curves against MJPEG, JPEG 2000 and VC-2,
      BD-rate, and encoding/decoding speed in frames per second per core.
-3. **Tiles: measure, then decide** (changes the bitstream, so before motion
+2. **Tiles: measure, then decide** (changes the bitstream, so before motion
    compensation). The full-frame wavelet reads and writes the whole picture
    several times per level: about 100-150 MB per 4K frame for the transform
    alone, too much for small platforms and poor even on a GPU.
@@ -38,7 +38,7 @@ heavy search.
    - Tile size in the stream header. Motion blocks (16x16) aligned on the
      tile grid, so a tile is a complete unit: prediction, residual, transform,
      entropy.
-4. **Motion compensation**, MPEG-1 level at most
+3. **Motion compensation**, MPEG-1 level at most
    - Integer-pel vectors on 16x16 blocks, small search window (about +-16),
      fast diamond search on SAD, differentially coded vectors.
    - Measure plain block compensation against OBMC (overlapped blocks,
@@ -47,7 +47,7 @@ heavy search.
    - Intra/inter choice per block. I and P frames only, no B frames.
    - No sub-pixel search.
 
-5. **Target platform tests**: check that the decoder really suits small and
+4. **Target platform tests**: check that the decoder really suits small and
    unusual platforms, and measure it there.
    - **Sega Saturn** (2x SH-2 at 28.6 MHz, 2 MB RAM, big-endian, no FPU):
      SH toolchain (sh-elf GCC, e.g. libyaul), test in an emulator (Mednafen,
