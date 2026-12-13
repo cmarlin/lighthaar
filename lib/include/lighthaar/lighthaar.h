@@ -32,7 +32,8 @@ typedef enum lh_status {
     LH_ERR_BUFFER_TOO_SMALL = -3,
     LH_ERR_CORRUPT_PACKET = -4,
     LH_ERR_UNSUPPORTED = -5,     /* packet from a newer, incompatible version */
-    LH_ERR_NEED_KEYFRAME = -6    /* inter frame without a matching reference */
+    LH_ERR_NEED_KEYFRAME = -6,   /* inter frame without a matching reference */
+    LH_ERR_TOO_LARGE = -7        /* picture larger than the decoder's limit */
 } lh_status;
 
 const char* lh_status_string(lh_status status);
@@ -60,6 +61,11 @@ void lh_encoder_config_default(lh_encoder_config* config);
 lh_status lh_encoder_create(const lh_encoder_config* config, lh_encoder** encoder);
 void lh_encoder_destroy(lh_encoder* encoder);
 
+/* Upper bound of the size of a packet for a picture of this size: the packet
+ * header plus the raw I420 picture, which the encoder falls back to when
+ * coding would be larger. 0 if the dimensions are invalid. */
+size_t lh_max_packet_size(int width, int height);
+
 /* Upper bound of the size of one packet: an output buffer of this size never
  * fails with LH_ERR_BUFFER_TOO_SMALL. */
 size_t lh_encoder_max_packet_size(const lh_encoder* encoder);
@@ -79,6 +85,10 @@ typedef struct lh_decoder lh_decoder;
 
 lh_status lh_decoder_create(lh_decoder** decoder);
 void lh_decoder_destroy(lh_decoder* decoder);
+
+/* Largest picture the decoder accepts; larger packets fail with
+ * LH_ERR_TOO_LARGE before any allocation. Default: LH_MAX_DIMENSION. */
+lh_status lh_decoder_set_max_size(lh_decoder* decoder, int max_width, int max_height);
 
 /* Decodes one packet. On success `picture` points to planes owned by the
  * decoder, valid until the next call on this decoder. */

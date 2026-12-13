@@ -33,7 +33,8 @@ ctest --test-dir build        # or: cd build && ctest
 ```
 
 Options: `-DLH_SANITIZE=ON` (AddressSanitizer + UBSan, for the tests),
-`-DLH_BUILD_TESTS=OFF`.
+`-DLH_BUILD_TESTS=OFF`, `-DLH_BUILD_TOOLS=OFF` (do not build the `lighthaar`
+command line tool).
 
 ## Use
 
@@ -51,14 +52,69 @@ lh_encode(enc, &picture, 0, packet, lh_encoder_max_packet_size(enc), &size, &key
 
 lh_decoder* dec;
 lh_decoder_create(&dec);
+lh_decoder_set_max_size(dec, 1280, 720);   /* optional: refuse larger pictures */
 lh_picture out;
 lh_decode(dec, packet, size, &out);
 ```
+
+`lh_max_packet_size(width, height)` gives the upper bound of a packet for
+any picture of that size. A decoder refuses a packet whose picture is larger
+than its limit (`LH_ERR_TOO_LARGE`, `16384x16384` by default) before
+allocating anything, which lets a reader bound the memory a corrupt or
+hostile file can ask for.
+
+## Command line tool
+
+`lighthaar` converts Y4M (YUV4MPEG2, 4:2:0 8-bit) streams to and from IVF
+files. No dependency beyond the C++ standard library.
+
+```sh
+lighthaar encode [-q QUANT] [-g INTRA_PERIOD] [--psnr] IN.y4m OUT.ivf
+lighthaar decode IN.ivf OUT.y4m
+lighthaar info IN.ivf
+```
+
+- `-q QUANT`: quantiser step, 0 (lossless) to 255, default 8, as in the
+  library. `-q 0` is exact: `encode -q 0` then `decode` gives back the input
+  frames byte for byte.
+- `-g INTRA_PERIOD`: one key frame every N frames, default 12.
+- `--psnr`: also prints the mean PSNR of the Y, U and V planes of the
+  encoded pictures.
+- `-q`, `-g` and `--psnr` are only accepted by `encode`: with `decode` or
+  `info` they are a usage error (exit code 2).
+- A file name `-` reads stdin or writes stdout, so the tool fits in a pipe,
+  for instance `ffmpeg -i in.mp4 -pix_fmt yuv420p -f yuv4mpegpipe - |
+  lighthaar encode -q 8 - out.ivf`.
+
+`encode` always ends with a line on stderr giving the number of frames, the
+total size in bytes, the average number of bits per luma pixel and the
+encoding speed in frames per second (Y4M reading and IVF writing included).
+`info` prints the picture size, the frame rate, the frame and key frame
+counts, the total file size and the average rate in bits per pixel and
+kbit/s. Statistics always go to stderr, so that stdout only carries a stream.
+Errors go to stderr too, with a non-zero exit code.
+
+The reader accepts the 4:2:0 8-bit chroma tags `C420jpeg` (the default when
+`C` is absent), `C420`, `C420paldv` and `C420mpeg2`, and rejects anything else
+(such as `C444` or `C420p10`) with a message. Unknown header tags and FRAME
+parameters are ignored. When decoding, the Y4M header is rebuilt from the
+IVF header: width, height and frame rate are kept, the chroma tag is
+`C420jpeg`. IVF has no field for the aspect ratio or the interlacing, so the
+`A` and `I` tags of the input do not survive a round trip.
+
+The IVF files use the FourCC `LGTH`. The frame count in the header is
+written at the end of the encoding, so it stays 0 when the output is a pipe
+(decoding does not need it). When decoding, every packet must announce
+exactly the picture size of the IVF header, and the decoder never allocates
+more than that: a forged or corrupt frame is refused with
+`frame N: picture size WxH differs from the IVF header`.
 
 ## Layout
 
 - `lib/include/lighthaar/lighthaar.h` public API
 - `lib/src/` codec, wavelet, quantisation and coefficient coding, range coder
+- `tools/` the `lighthaar` command line tool: Y4M and IVF stream readers and
+  writers
 - `tests/` unit and integration tests (CTest)
 - `legacy/` the original 2012-2014 Video for Windows codec, kept for
   reference (GPL-derived parts, see `legacy/README.md`)

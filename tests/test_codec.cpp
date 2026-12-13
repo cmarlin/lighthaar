@@ -254,6 +254,89 @@ void test_errors()
     lh_decoder_destroy(dec);
 }
 
+// lh_decoder_set_max_size: a packet larger than the limit is refused with
+// LH_ERR_TOO_LARGE, one of exactly the limit (or smaller) is accepted, the
+// limit can be narrowed and widened again, invalid arguments leave it
+// unchanged, and a refusal leaves the decoder's reference intact.
+void test_decoder_max_size()
+{
+    lh_encoder_config cfg;
+    lh_encoder_config_default(&cfg);
+    cfg.width = 64;
+    cfg.height = 48;
+    cfg.intra_period = 2;
+    lh_encoder* enc = nullptr;
+    lh_encoder* small_enc = nullptr;
+    lh_decoder* dec = nullptr;
+    CHECK(lh_encoder_create(&cfg, &enc) == LH_OK);
+    cfg.width = 32;
+    cfg.height = 24;
+    CHECK(lh_encoder_create(&cfg, &small_enc) == LH_OK);
+    CHECK(lh_decoder_create(&dec) == LH_OK);
+
+    Sequence seq(64, 48), small(32, 24);
+    Rng rng(7);
+    std::vector<uint8_t> buf(lh_encoder_max_packet_size(enc));
+    std::vector<uint8_t> key, inter, smaller;
+    for (int t = 0; t < 2; ++t) {
+        seq.make_frame(t, rng, 2);
+        const lh_picture in = seq.picture();
+        size_t size = 0;
+        CHECK(lh_encode(enc, &in, 0, buf.data(), buf.size(), &size, nullptr) == LH_OK);
+        (t ? inter : key).assign(buf.begin(), buf.begin() + size);
+    }
+    small.make_frame(0, rng, 2);
+    buf.resize(lh_encoder_max_packet_size(small_enc));
+    size_t size = 0;
+    const lh_picture small_in = small.picture();
+    CHECK(lh_encode(small_enc, &small_in, 0, buf.data(), buf.size(), &size, nullptr) == LH_OK);
+    smaller.assign(buf.begin(), buf.begin() + size);
+
+    lh_picture out;
+    // Default limit: LH_MAX_DIMENSION.
+    CHECK(lh_decode(dec, key.data(), key.size(), &out) == LH_OK);
+    CHECK(out.width == 64 && out.height == 48);
+    CHECK(lh_decode(dec, inter.data(), inter.size(), &out) == LH_OK);
+    CHECK(lh_decode(dec, smaller.data(), smaller.size(), &out) == LH_OK);
+    CHECK(out.width == 32 && out.height == 24);
+
+    CHECK(lh_decoder_set_max_size(dec, 64, 48) == LH_OK);
+    CHECK(lh_decode(dec, key.data(), key.size(), &out) == LH_OK);
+    CHECK(lh_decode(dec, inter.data(), inter.size(), &out) == LH_OK);
+    CHECK(lh_decode(dec, smaller.data(), smaller.size(), &out) == LH_OK);
+
+    // Narrower limit: the smaller picture still passes, the others do not.
+    CHECK(lh_decoder_set_max_size(dec, 32, 24) == LH_OK);
+    CHECK(lh_decode(dec, smaller.data(), smaller.size(), &out) == LH_OK);
+    CHECK(lh_decode(dec, key.data(), key.size(), &out) == LH_ERR_TOO_LARGE);
+    CHECK(lh_decode(dec, inter.data(), inter.size(), &out) == LH_ERR_TOO_LARGE);
+    CHECK(lh_decoder_set_max_size(dec, 64, 24) == LH_OK);
+    CHECK(lh_decode(dec, key.data(), key.size(), &out) == LH_ERR_TOO_LARGE);
+    CHECK(lh_decoder_set_max_size(dec, 32, 48) == LH_OK);
+    CHECK(lh_decode(dec, key.data(), key.size(), &out) == LH_ERR_TOO_LARGE);
+
+    // Invalid arguments are refused and leave the limit (32x48) unchanged.
+    CHECK(lh_decoder_set_max_size(nullptr, 64, 48) == LH_ERR_INVALID_ARGUMENT);
+    const int bad[][2] = {{0, 48}, {64, 0}, {-1, 48}, {64, -1}, {LH_MAX_DIMENSION + 1, 48}, {64, LH_MAX_DIMENSION + 1}};
+    for (const auto& d : bad)
+        CHECK(lh_decoder_set_max_size(dec, d[0], d[1]) == LH_ERR_INVALID_ARGUMENT);
+    CHECK(lh_decode(dec, key.data(), key.size(), &out) == LH_ERR_TOO_LARGE);
+    CHECK(lh_decode(dec, smaller.data(), smaller.size(), &out) == LH_OK);
+    CHECK(strcmp(lh_status_string(LH_ERR_TOO_LARGE), "unknown status") != 0);
+
+    // Widened again: the sequence decodes and the reference survived the refusals.
+    CHECK(lh_decoder_set_max_size(dec, LH_MAX_DIMENSION, LH_MAX_DIMENSION) == LH_OK);
+    CHECK(lh_decode(dec, key.data(), key.size(), &out) == LH_OK);
+    CHECK(lh_decode(dec, inter.data(), inter.size(), &out) == LH_OK);
+    lh_picture recon;
+    lh_encoder_reconstruction(enc, &recon);
+    CHECK(same_picture(out, recon));
+
+    lh_encoder_destroy(enc);
+    lh_encoder_destroy(small_enc);
+    lh_decoder_destroy(dec);
+}
+
 // Random damage: the decoder may return an error or a damaged picture, but
 // must never crash or read out of bounds (run with -DLH_SANITIZE=ON).
 void test_fuzz()
@@ -312,6 +395,7 @@ int main()
     test_lossy();
     test_raw_fallback();
     test_errors();
+    test_decoder_max_size();
     test_fuzz();
     return test_result("test_codec");
 }

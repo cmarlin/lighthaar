@@ -183,6 +183,8 @@ struct lh_encoder {
 struct lh_decoder {
     FrameState state;
     CoefCoder coder;
+    int max_width = LH_MAX_DIMENSION;
+    int max_height = LH_MAX_DIMENSION;
 };
 
 extern "C" {
@@ -197,6 +199,7 @@ const char* lh_status_string(lh_status status)
     case LH_ERR_CORRUPT_PACKET: return "corrupt packet";
     case LH_ERR_UNSUPPORTED: return "unsupported packet version";
     case LH_ERR_NEED_KEYFRAME: return "inter frame without reference";
+    case LH_ERR_TOO_LARGE: return "picture larger than the decoder's limit";
     }
     return "unknown status";
 }
@@ -234,9 +237,17 @@ void lh_encoder_destroy(lh_encoder* encoder)
     delete encoder;
 }
 
+size_t lh_max_packet_size(int width, int height)
+{
+    if (width < 1 || height < 1 || width > LH_MAX_DIMENSION || height > LH_MAX_DIMENSION) return 0;
+    const size_t luma = size_t(width) * size_t(height);
+    const size_t chroma = size_t((width + 1) / 2) * size_t((height + 1) / 2);
+    return kHeaderSize + luma + 2 * chroma;
+}
+
 size_t lh_encoder_max_packet_size(const lh_encoder* encoder)
 {
-    return encoder ? kHeaderSize + encoder->state.raw_size() : 0;
+    return encoder ? lh_max_packet_size(encoder->config.width, encoder->config.height) : 0;
 }
 
 lh_status lh_encode(lh_encoder* e, const lh_picture* pic, int force_keyframe, uint8_t* packet,
@@ -309,6 +320,16 @@ void lh_decoder_destroy(lh_decoder* decoder)
     delete decoder;
 }
 
+lh_status lh_decoder_set_max_size(lh_decoder* decoder, int max_width, int max_height)
+{
+    if (!decoder) return LH_ERR_INVALID_ARGUMENT;
+    if (max_width < 1 || max_height < 1 || max_width > LH_MAX_DIMENSION || max_height > LH_MAX_DIMENSION)
+        return LH_ERR_INVALID_ARGUMENT;
+    decoder->max_width = max_width;
+    decoder->max_height = max_height;
+    return LH_OK;
+}
+
 lh_status lh_packet_info(const uint8_t* packet, size_t size, int* width, int* height, int* is_keyframe)
 {
     Header h;
@@ -326,6 +347,7 @@ lh_status lh_decode(lh_decoder* d, const uint8_t* packet, size_t size, lh_pictur
     Header h; // an empty packet is reported as corrupt by read_header
     lh_status st = read_header(packet, size, &h);
     if (st != LH_OK) return st;
+    if (h.width > d->max_width || h.height > d->max_height) return LH_ERR_TOO_LARGE;
     FrameState& s = d->state;
     if (h.inter && !(s.has_ref() && s.same_size(h.width, h.height))) return LH_ERR_NEED_KEYFRAME;
 
