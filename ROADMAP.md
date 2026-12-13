@@ -54,6 +54,36 @@ heavy search.
      Kronos) then on hardware if possible. Points to watch: memory budget at
      320x224 (reference + coefficients + scratch), cost of the 32-bit multiply
      of the range coder, sharing the work between the two SH-2.
+     - Arithmetic: int16 storage (halves RAM and bus traffic, `MOV.W`
+       sign-extends for free), int32 computation (32-bit registers: int16
+       arithmetic gains nothing). SH-2 has no variable shift (`SHAD`/`SHLD`
+       come with SH-3): only shifts by 1, 2, 8, 16, and the arithmetic right
+       shift is 1 bit at a time. Fine for the 5/3 lifting (`>>1`, `>>2`),
+       a few extra instructions in the range coder (`>>11`, `>>5`).
+       `MULS.W` (16x16) is fast: keep dequantisation steps in 16 bits.
+     - On-chip memory: the 4 KB cache can be split into 2 KB cache + 2 KB
+       fast RAM. A band of lines or a small tile in it is another argument
+       for tiles or a line-based transform.
+     - **SWAR inverse vertical pass**: one `MOV.L` loads two neighbouring
+       columns, which go through the same lifting steps. Biased lanes
+       (`x + 0x4000`) avoid carries between lanes: add as is, shift as
+       `((ua + ub) >> 1) & 0x7FFF7FFF` (exactly the floor of the 5/3,
+       reversibility kept), add `0x40004000` before a subtraction.
+       Constraint: coefficients within 15 bits signed, to be checked by the
+       tests. Endian independent (both lanes do the same work). The
+       horizontal pass stays scalar (neighbouring samples depend on each
+       other), or works on two rows at once. Expected gain about x1.5-2 on
+       the vertical pass: an estimate, to be measured.
+       1. Portable C variant (`uint32_t` lanes) next to the reference, bit
+          exact on every size, lossless and lossy.
+       2. Instruction count of the inner loops with `sh-elf-gcc -O2 -m2`,
+          then run both in the GDB SH simulator (`sh-elf-run`).
+       3. Later in a Saturn emulator (Mednafen) for the real memory and
+          cache effects.
+     - **Measure the entropy decoding on SH-2 first**: the range decoder is
+       sequential, bit by bit, with a 32-bit multiply and branches; SWAR
+       does nothing for it and it may well dominate the decoding time.
+       Independent chunks (tiles, slices) would let each SH-2 decode half.
    - **Wii** (PowerPC Broadway at 729 MHz, big-endian): devkitPPC/libogc,
      test in Dolphin then on hardware. Real-time 480p decoding as the target.
    - Big-endian correctness in CI without the consoles: run the unit tests
