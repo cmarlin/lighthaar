@@ -64,7 +64,30 @@ simplest. The bitstream stays free until 1.0.
    - Tile size in the stream header. Motion blocks (16x16) aligned on the
      tile grid, so a tile is a complete unit: prediction, residual, transform,
      entropy.
-3. **Motion compensation**, MPEG-1 level at most
+3. **Entropy coding: ANS against the binary range coder** (changes the
+   bitstream too: same measurement campaign as the tiles, before freezing).
+   Today an adaptive binary range coder (LZMA style): several bits per
+   coefficient, each one decoded with a 32-bit multiply and a branch,
+   strictly sequential.
+   - Symbol form: code the *class* of each coefficient (log2 bucket of the
+     magnitude, like the JPEG categories) with ANS, write the low bits and
+     the sign raw. Decoding is then a table lookup plus a few raw bits.
+   - **rANS**: one multiply per symbol; adaptive probabilities possible (the
+     encoder buffers and encodes backwards).
+   - **tANS** (FSE / Zstd style): no multiply, a table lookup per symbol;
+     static tables per frame or per tile, a few tables per context (band
+     class, neighbour activity) to win back part of the adaptivity. On the
+     Saturn the decoding table should fit the 2 KB on-chip RAM (about 2^9
+     states).
+   - **Interleaved states** (Giesen, "Interleaved entropy coders", 2014):
+     several independent states in one stream, one per SIMD lane or GPU
+     thread. One interleaved stream per tile gives the independent chunks
+     the GPU and the second SH-2 need. (Bink 2, by RAD, decodes partly on
+     the GPU; whether it uses ANS there is not public.)
+   - Measure the three coders at the same quant: size (loss of adaptivity
+     against speed), decoding speed on PC, instruction count on SH-2
+     (`sh-elf-gcc -m2`, `sh-elf-run`), table memory.
+4. **Motion compensation**, MPEG-1 level at most
    - Integer-pel vectors on 16x16 blocks, small search window (about +-16),
      fast diamond search on SAD, differentially coded vectors.
    - Measure plain block compensation against OBMC (overlapped blocks,
@@ -77,7 +100,7 @@ simplest. The bitstream stays free until 1.0.
      zero. Measure rate and PSNR before and after.
    - No sub-pixel search.
 
-4. **Target platform tests**: check that the decoder really suits small and
+5. **Target platform tests**: check that the decoder really suits small and
    unusual platforms, and measure it there.
    - **Sega Saturn** (2x SH-2 at 28.6 MHz, 2 MB RAM, big-endian, no FPU):
      SH toolchain (sh-elf GCC, e.g. libyaul), test in an emulator (Mednafen,
