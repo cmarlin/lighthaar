@@ -332,11 +332,11 @@ void test_errors()
     CHECK(out.find("usage") != std::string::npos);
 }
 
-// -q, -g and --psnr do nothing outside encode: they are refused as a usage
-// error (exit code 2), before any file is opened.
+// -q, -g, -t and --psnr do nothing outside encode: they are refused as a
+// usage error (exit code 2), before any file is opened.
 void test_encode_only_options()
 {
-    const char* const options[][2] = {{"-q 8", "'-q'"}, {"-g 4", "'-g'"}, {"--psnr", "'--psnr'"}};
+    const char* const options[][2] = {{"-q 8", "'-q'"}, {"-g 4", "'-g'"}, {"-t 6", "'-t'"}, {"--psnr", "'--psnr'"}};
     for (const auto& option : options) {
         std::string out;
         int status = run_tool(std::string("decode ") + option[0] + " " + quoted("none.ivf") + " " + quoted("out.y4m"), &out);

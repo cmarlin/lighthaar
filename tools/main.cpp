@@ -39,17 +39,18 @@ using DecoderPtr = std::unique_ptr<lh_decoder, decltype(&lh_decoder_destroy)>;
 void print_usage(FILE* out)
 {
     std::fprintf(out,
-                 "usage: %s encode [-q QUANT] [-g INTRA_PERIOD] [--psnr] IN.y4m OUT.ivf\n"
+                 "usage: %s encode [-q QUANT] [-g INTRA_PERIOD] [-t TILE_SHIFT] [--psnr] IN.y4m OUT.ivf\n"
                  "       %s decode IN.ivf OUT.y4m\n"
                  "       %s info IN.ivf\n"
                  "\n"
                  "  -q QUANT         quantiser step, 0 (lossless) to 255, default 8\n"
                  "  -g INTRA_PERIOD  one key frame every N frames, default 12\n"
+                 "  -t TILE_SHIFT    log2 of the tile size, 4..8 (6 = 64x64), 0 = full frame, default 6\n"
                  "  --psnr           print the PSNR of the encoded pictures\n"
                  "  -                read stdin, or write stdout\n"
                  "  -h, --help       show this help\n"
                  "\n"
-                 "  -q, -g and --psnr are only accepted by encode.\n",
+                 "  -q, -g, -t and --psnr are only accepted by encode.\n",
                  kProgram, kProgram, kProgram);
 }
 
@@ -126,6 +127,7 @@ struct Options {
     std::string input, output;
     int quant = 8;
     int intra_period = 12;
+    int tile_shift = 6;
     bool psnr = false;
     bool help = false;
 };
@@ -160,21 +162,24 @@ bool parse_options(int argc, char** argv, Options* opt, std::string* error)
     std::vector<std::string> files;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
-        const bool encode_option = arg == "-q" || arg == "-g" || arg == "--psnr";
+        const bool encode_option = arg == "-q" || arg == "-g" || arg == "-t" || arg == "--psnr";
         if (encode_option && !encode) {
             *error = "option '" + arg + "' is only accepted by encode";
             return false;
         }
         if (arg == "--psnr") {
             opt->psnr = true;
-        } else if (encode_option) { // -q or -g: they take a value
+        } else if (encode_option) { // -q, -g or -t: they take a value
             if (++i == argc) {
                 *error = "option " + arg + " needs a value";
                 return false;
             }
             const bool is_quant = arg == "-q";
-            if (!parse_int(argv[i], is_quant ? 0 : 1, is_quant ? 255 : 2147483647,
-                           is_quant ? opt->quant : opt->intra_period)) {
+            const bool is_tile = arg == "-t";
+            int* value = is_quant ? &opt->quant : is_tile ? &opt->tile_shift : &opt->intra_period;
+            const int lo = is_quant ? 0 : is_tile ? 0 : 1;
+            const int hi = is_quant ? 255 : is_tile ? 8 : 2147483647;
+            if (!parse_int(argv[i], lo, hi, *value)) {
                 *error = "invalid value for option " + arg + ": '" + argv[i] + "'";
                 return false;
             }
@@ -262,6 +267,7 @@ int cmd_encode(const Options& opt)
     config.height = y4m.height;
     config.quant = opt.quant;
     config.intra_period = opt.intra_period;
+    config.tile_shift = opt.tile_shift;
     lh_encoder* raw_encoder = nullptr;
     lh_status status = lh_encoder_create(&config, &raw_encoder);
     if (status != LH_OK) return fail(lh_status_string(status));

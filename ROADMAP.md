@@ -40,7 +40,14 @@ simplest. The bitstream stays free until 1.0.
      sequences: rate-distortion curves against MJPEG, JPEG 2000 and VC-2,
      BD-rate, and encoding/decoding speed in frames per second per core.
 2. **Tiles: measure, then decide** (changes the bitstream, so before motion
-   compensation). The full-frame wavelet reads and writes the whole picture
+   compensation). *In progress: independent tiles are in (packet version 2,
+   `tile_shift` in the header byte 9, default 64x64, one range coder stream
+   per tile; `-t` in the CLI). First measurements on a 320x240 sequence:
+   128x128 stays within ~2-17% of full frame in size, 64x64 costs ~9-65% more
+   (context reset + 4-byte stream headers dominate at high quant), 32x32 is
+   clearly worse; PSNR is comparable. Still to measure: 4K memory traffic,
+   visible tile edges at low rate, decode parallelism.* The full-frame wavelet
+   reads and writes the whole picture
    several times per level: about 100-150 MB per 4K frame for the transform
    alone, too much for small platforms and poor even on a GPU.
    - Independent tiles (JPEG 2000 style): one transform and one range coder

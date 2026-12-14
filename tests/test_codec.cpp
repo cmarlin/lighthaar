@@ -85,7 +85,8 @@ struct RunResult {
     bool ok = true;
 };
 
-RunResult run(int w, int h, int quant, int intra_period, int frames, int noise, int pad = 0)
+RunResult run(int w, int h, int quant, int intra_period, int frames, int noise, int pad = 0,
+              int tile_shift = 6)
 {
     RunResult r;
     lh_encoder_config cfg;
@@ -94,6 +95,7 @@ RunResult run(int w, int h, int quant, int intra_period, int frames, int noise, 
     cfg.height = h;
     cfg.quant = quant;
     cfg.intra_period = intra_period;
+    cfg.tile_shift = tile_shift;
     lh_encoder* enc = nullptr;
     lh_decoder* dec = nullptr;
     if (lh_encoder_create(&cfg, &enc) != LH_OK || lh_decoder_create(&dec) != LH_OK) {
@@ -240,8 +242,23 @@ void test_errors()
     bad[0] = 'X';
     CHECK(lh_decode(dec, bad.data(), bad.size(), &out) == LH_ERR_CORRUPT_PACKET);
     bad = packets[0];
-    bad[2] = 2;
+    bad[2] = 3; // newer version
     CHECK(lh_decode(dec, bad.data(), bad.size(), &out) == LH_ERR_UNSUPPORTED);
+    bad = packets[0];
+    bad[2] = 1; // older version
+    CHECK(lh_decode(dec, bad.data(), bad.size(), &out) == LH_ERR_CORRUPT_PACKET);
+    bad = packets[0];
+    bad[9] = 3; // invalid tile shift
+    CHECK(lh_decode(dec, bad.data(), bad.size(), &out) == LH_ERR_CORRUPT_PACKET);
+    bad = packets[0];
+    bad[10] = 0; // zero layers
+    CHECK(lh_decode(dec, bad.data(), bad.size(), &out) == LH_ERR_CORRUPT_PACKET);
+    bad = packets[0];
+    bad[10] = 2; // reserved: more than one layer is not decoded yet
+    CHECK(lh_decode(dec, bad.data(), bad.size(), &out) == LH_ERR_UNSUPPORTED);
+    bad = packets[0];
+    bad[11] = 1; // reserved byte must be 0
+    CHECK(lh_decode(dec, bad.data(), bad.size(), &out) == LH_ERR_CORRUPT_PACKET);
     CHECK(lh_decode(dec, packets[0].data(), 9, &out) == LH_ERR_CORRUPT_PACKET);
     // A truncated packet is reported and leaves the reference untouched.
     CHECK(lh_decode(dec, packets[0].data(), packets[0].size(), &out) == LH_OK);
@@ -375,15 +392,69 @@ void test_fuzz()
         } else if (mode == 2) {
             for (size_t k = 10; k < p.size(); ++k) p[k] = uint8_t(rng.next());
         } else {
-            p[size_t(rng.range(0, 9))] = uint8_t(rng.next()); // header damage (may ask for a huge size)
-            if (p[4] | p[5] << 8) p[5] &= 0x01;                // keep allocations reasonable
+            p[size_t(rng.range(0, 11))] = uint8_t(rng.next()); // header damage (may ask for a huge size)
+            if (p[4] | p[5] << 8) p[5] &= 0x01;                 // keep allocations reasonable
             p[7] &= 0x01;
+            if (p[10] > 1) p[10] = 1;                           // only 1 layer is decoded: no big alloc
         }
         p.shrink_to_fit();
         const lh_status st = lh_decode(dec, p.data(), p.size(), &out);
         CHECK_MSG(st == LH_OK || st == LH_ERR_CORRUPT_PACKET || st == LH_ERR_NEED_KEYFRAME || st == LH_ERR_UNSUPPORTED,
                   "iter %d mode %d: %s", iter, mode, lh_status_string(st));
     }
+    lh_decoder_destroy(dec);
+}
+
+// Tiles: every tile is an independent unit (transform, quantisation, range
+// coder stream). Lossless must be exact at any tile size and any picture
+// size, lossy must not drift between encoder and decoder, and the tile size
+// is announced in the packet header.
+void test_tiles()
+{
+    for (int ts : {0, 4, 5, 6, 7, 8}) {
+        for (const auto& s : {std::pair{64, 48}, {100, 70}, {33, 17}, {1, 1}}) {
+            const RunResult r = run(s.first, s.second, 0, 3, 5, 4, 0, ts);
+            CHECK_MSG(r.ok, "tile_shift %d %dx%d", ts, s.first, s.second);
+            CHECK_MSG(r.min_psnr == 99.0, "tile_shift %d %dx%d not lossless: %.2f dB", ts, s.first,
+                      s.second, r.min_psnr);
+            CHECK_MSG(r.decoder_matches_encoder, "tile_shift %d %dx%d", ts, s.first, s.second);
+        }
+        const RunResult r = run(176, 144, 8, 6, 12, 2, 0, ts);
+        CHECK_MSG(r.ok && r.decoder_matches_encoder, "tile_shift %d lossy", ts);
+        CHECK_MSG(r.min_psnr > 30.0, "tile_shift %d: %.2f dB", ts, r.min_psnr);
+    }
+
+    // The tile shift travels in the header byte 9 and is validated.
+    lh_encoder_config cfg;
+    lh_encoder_config_default(&cfg);
+    cfg.width = 64;
+    cfg.height = 64;
+    cfg.tile_shift = 9;
+    lh_encoder* enc = nullptr;
+    CHECK(lh_encoder_create(&cfg, &enc) == LH_ERR_INVALID_ARGUMENT);
+    cfg.tile_shift = 6;
+    CHECK(lh_encoder_create(&cfg, &enc) == LH_OK);
+    Sequence seq(64, 64);
+    Rng rng(17);
+    seq.make_frame(0, rng, 2);
+    const lh_picture in = seq.picture();
+    std::vector<uint8_t> packet(lh_encoder_max_packet_size(enc));
+    size_t size = 0;
+    CHECK(lh_encode(enc, &in, 0, packet.data(), packet.size(), &size, nullptr) == LH_OK);
+    CHECK(packet[9] == 6);
+    CHECK(packet[10] == 1); // layers
+    CHECK(packet[11] == 0); // reserved
+    cfg.tile_shift = 6;
+    cfg.layers = 2; // reserved, not coded yet
+    lh_encoder* enc2 = nullptr;
+    CHECK(lh_encoder_create(&cfg, &enc2) == LH_OK);
+    CHECK(lh_encode(enc2, &in, 0, packet.data(), packet.size(), &size, nullptr) == LH_ERR_UNSUPPORTED);
+    lh_encoder_destroy(enc2);
+    lh_decoder* dec = nullptr;
+    CHECK(lh_decoder_create(&dec) == LH_OK);
+    lh_picture out;
+    CHECK(lh_decode(dec, packet.data(), size, &out) == LH_OK);
+    lh_encoder_destroy(enc);
     lh_decoder_destroy(dec);
 }
 
@@ -396,6 +467,7 @@ int main()
     test_raw_fallback();
     test_errors();
     test_decoder_max_size();
+    test_tiles();
     test_fuzz();
     return test_result("test_codec");
 }

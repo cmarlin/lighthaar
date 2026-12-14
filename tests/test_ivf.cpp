@@ -120,7 +120,7 @@ void test_frame_size_bound()
     // tiny, even and odd sizes; 0 for invalid dimensions.
     const int sizes[][2] = {{1, 1}, {64, 48}, {33, 17}, {1920, 1080}};
     for (const auto& size : sizes) {
-        const size_t expected = 10 + size_t(size[0]) * size_t(size[1]) +
+        const size_t expected = 12 + size_t(size[0]) * size_t(size[1]) +
                                 2 * size_t((size[0] + 1) / 2) * size_t((size[1] + 1) / 2);
         CHECK(lh_max_packet_size(size[0], size[1]) == expected);
         lh_encoder_config config;
@@ -135,23 +135,23 @@ void test_frame_size_bound()
     // No 64 Mio cap any more: the largest picture fits in the u32 of IVF.
     const size_t largest = lh_max_packet_size(LH_MAX_DIMENSION, LH_MAX_DIMENSION);
     // luma 4 x (N/2)^2 + two chroma planes of (N/2)^2 each = 6 x (N/2)^2
-    CHECK(largest == 10 + 6 * size_t(LH_MAX_DIMENSION / 2) * size_t(LH_MAX_DIMENSION / 2));
+    CHECK(largest == 12 + 6 * size_t(LH_MAX_DIMENSION / 2) * size_t(LH_MAX_DIMENSION / 2));
     CHECK(largest > (64u << 20) && largest <= UINT32_MAX);
     CHECK(lh_max_packet_size(0, 48) == 0);
     CHECK(lh_max_packet_size(64, 0) == 0);
     CHECK(lh_max_packet_size(LH_MAX_DIMENSION + 1, 48) == 0);
     CHECK(lh_max_packet_size(64, LH_MAX_DIMENSION + 1) == 0);
 
-    const IvfHeader header = {16, 16, 25, 1};   // bound: 10 + 384
+    const IvfHeader header = {16, 16, 25, 1};   // bound: 12 + 384
     const size_t bound = lh_max_packet_size(16, 16);
-    CHECK(bound == 394);
+    CHECK(bound == 396);
     std::vector<std::vector<uint8_t>> frames;
     std::vector<uint8_t> stream = make_stream(header, 1, &frames);
     std::vector<std::vector<uint8_t>> out;
     std::vector<uint64_t> pts;
     // A frame announcing more than the bound is refused before any allocation.
     std::vector<uint8_t> big = stream;
-    put_le32(big.data() + 32, 395);
+    put_le32(big.data() + 32, 397);
     std::string error;
     CHECK(!read_stream(big, &out, &pts, &error));
     CHECK(!error.empty());

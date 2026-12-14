@@ -8,6 +8,11 @@ Status: version 0.2, work in progress. The bitstream may still change.
 ## Design
 
 - 8-bit YUV 4:2:0 (I420) pictures, any size from 1x1 to 16384x16384.
+- Each plane is split into independent tiles (64x64 by default, configurable
+  with `tile_shift` in the encoder config): one wavelet transform, one
+  quantisation and one range coder stream per tile, so a tile is a complete
+  unit that decodes alone. `tile_shift = 0` codes the full frame as a single
+  tile.
 - Reversible integer CDF 5/3 wavelet (the JPEG 2000 lossless filter), up to 6
   levels, lifting with symmetric extension. Vertical pass processes whole rows
   for sequential memory access.
@@ -69,7 +74,7 @@ hostile file can ask for.
 files. No dependency beyond the C++ standard library.
 
 ```sh
-lighthaar encode [-q QUANT] [-g INTRA_PERIOD] [--psnr] IN.y4m OUT.ivf
+lighthaar encode [-q QUANT] [-g INTRA_PERIOD] [-t TILE_SHIFT] [--psnr] IN.y4m OUT.ivf
 lighthaar decode IN.ivf OUT.y4m
 lighthaar info IN.ivf
 ```
@@ -78,10 +83,12 @@ lighthaar info IN.ivf
   library. `-q 0` is exact: `encode -q 0` then `decode` gives back the input
   frames byte for byte.
 - `-g INTRA_PERIOD`: one key frame every N frames, default 12.
+- `-t TILE_SHIFT`: log2 of the tile size, 4..8 (6 = 64x64 tiles), 0 = full
+  frame, default 6.
 - `--psnr`: also prints the mean PSNR of the Y, U and V planes of the
   encoded pictures.
-- `-q`, `-g` and `--psnr` are only accepted by `encode`: with `decode` or
-  `info` they are a usage error (exit code 2).
+- `-q`, `-g`, `-t` and `--psnr` are only accepted by `encode`: with `decode`
+  or `info` they are a usage error (exit code 2).
 - A file name `-` reads stdin or writes stdout, so the tool fits in a pipe,
   for instance `ffmpeg -i in.mp4 -pix_fmt yuv420p -f yuv4mpegpipe - |
   lighthaar encode -q 8 - out.ivf`.

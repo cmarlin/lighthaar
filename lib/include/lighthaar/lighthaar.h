@@ -52,6 +52,9 @@ typedef struct lh_encoder_config {
     int height;
     int quant;          /* base quantisation step, 0 = lossless, 1..255 */
     int intra_period;   /* a key frame every N frames, 1 = intra only */
+    int tile_shift;     /* log2 of the tile size (6 = 64x64 tiles), 0 = full frame */
+    int layers;         /* number of layers in the packet (1 = YUV 4:2:0 only;
+                           >1 reserved, e.g. a Z layer; only 1 is coded yet) */
 } lh_encoder_config;
 
 typedef struct lh_encoder lh_encoder;
