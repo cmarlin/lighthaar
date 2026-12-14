@@ -245,13 +245,19 @@ void test_lossy()
     const std::string input = src.y4m(canonical_header(64, 48));
     CHECK(write_file(path("in.y4m"), input));
     std::string out;
-    CHECK(run_tool("encode -q 8 -g 3 --psnr " + quoted("in.y4m") + " " + quoted("out.ivf"), &out) == 0);
+    CHECK(run_tool("encode -q 8 -g 3 --psnr --ssim " + quoted("in.y4m") + " " + quoted("out.ivf"), &out) == 0);
     const char* tag = "PSNR (mean):  Y ";
     const size_t pos = out.find(tag);
     double reported = 0.0;
     CHECK_MSG(pos != std::string::npos && std::sscanf(out.c_str() + pos + std::strlen(tag), "%lf", &reported) == 1,
               "%s", out.c_str());
     CHECK_MSG(reported > 30.0 && reported < 60.0, "PSNR %.2f dB", reported);
+    const char* stag = "SSIM (mean): Y ";
+    const size_t spos = out.find(stag);
+    double ssim = 0.0;
+    CHECK_MSG(spos != std::string::npos && std::sscanf(out.c_str() + spos + std::strlen(stag), "%lf", &ssim) == 1,
+              "%s", out.c_str());
+    CHECK_MSG(ssim > 0.8 && ssim <= 1.0, "SSIM %.4f", ssim);
 
     CHECK(run_tool("info " + quoted("out.ivf"), &out) == 0);
     unsigned frames = 0, keys = 0;
@@ -336,7 +342,8 @@ void test_errors()
 // usage error (exit code 2), before any file is opened.
 void test_encode_only_options()
 {
-    const char* const options[][2] = {{"-q 8", "'-q'"}, {"-g 4", "'-g'"}, {"-t 6", "'-t'"}, {"--psnr", "'--psnr'"}};
+    const char* const options[][2] = {{"-q 8", "'-q'"}, {"-g 4", "'-g'"}, {"-t 6", "'-t'"}, {"--psnr", "'--psnr'"},
+                                      {"--ssim", "'--ssim'"}};
     for (const auto& option : options) {
         std::string out;
         int status = run_tool(std::string("decode ") + option[0] + " " + quoted("none.ivf") + " " + quoted("out.y4m"), &out);

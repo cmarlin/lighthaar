@@ -3,7 +3,7 @@
 // lighthaar: encode a Y4M stream into IVF, decode IVF back to Y4M, or
 // describe an IVF file.
 //
-//     lighthaar encode [-q QUANT] [-g INTRA_PERIOD] [--psnr] IN.y4m OUT.ivf
+//     lighthaar encode [-q QUANT] [-g INTRA_PERIOD] [-t TILE_SHIFT] [--psnr] [--ssim] IN.y4m OUT.ivf
 //     lighthaar decode IN.ivf OUT.y4m
 //     lighthaar info IN.ivf
 //
@@ -39,18 +39,19 @@ using DecoderPtr = std::unique_ptr<lh_decoder, decltype(&lh_decoder_destroy)>;
 void print_usage(FILE* out)
 {
     std::fprintf(out,
-                 "usage: %s encode [-q QUANT] [-g INTRA_PERIOD] [-t TILE_SHIFT] [--psnr] IN.y4m OUT.ivf\n"
+                 "usage: %s encode [-q QUANT] [-g INTRA_PERIOD] [-t TILE_SHIFT] [--psnr] [--ssim] IN.y4m OUT.ivf\n"
                  "       %s decode IN.ivf OUT.y4m\n"
                  "       %s info IN.ivf\n"
                  "\n"
                  "  -q QUANT         quantiser step, 0 (lossless) to 255, default 8\n"
                  "  -g INTRA_PERIOD  one key frame every N frames, default 12\n"
                  "  -t TILE_SHIFT    log2 of the tile size, 4..8 (6 = 64x64), 0 = full frame, default 6\n"
-                 "  --psnr           print the PSNR of the encoded pictures\n"
+                 "  --psnr           print the mean PSNR of the encoded pictures\n"
+                 "  --ssim           print the mean SSIM of the luma plane (8x8 windows)\n"
                  "  -                read stdin, or write stdout\n"
                  "  -h, --help       show this help\n"
                  "\n"
-                 "  -q, -g, -t and --psnr are only accepted by encode.\n",
+                 "  -q, -g, -t, --psnr and --ssim are only accepted by encode.\n",
                  kProgram, kProgram, kProgram);
 }
 
@@ -129,6 +130,7 @@ struct Options {
     int intra_period = 12;
     int tile_shift = 6;
     bool psnr = false;
+    bool ssim = false;
     bool help = false;
 };
 
@@ -162,13 +164,15 @@ bool parse_options(int argc, char** argv, Options* opt, std::string* error)
     std::vector<std::string> files;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
-        const bool encode_option = arg == "-q" || arg == "-g" || arg == "-t" || arg == "--psnr";
+        const bool encode_option = arg == "-q" || arg == "-g" || arg == "-t" || arg == "--psnr" || arg == "--ssim";
         if (encode_option && !encode) {
             *error = "option '" + arg + "' is only accepted by encode";
             return false;
         }
         if (arg == "--psnr") {
             opt->psnr = true;
+        } else if (arg == "--ssim") {
+            opt->ssim = true;
         } else if (encode_option) { // -q, -g or -t: they take a value
             if (++i == argc) {
                 *error = "option " + arg + " needs a value";
@@ -246,6 +250,60 @@ void print_psnr(const Psnr& psnr)
     std::fprintf(stderr, "\n");
 }
 
+// Mean SSIM of the luma plane, sliding uniform 8x8 windows (Wang et al. 2004,
+// C1 = (0.01*255)^2, C2 = (0.03*255)^2). Pictures smaller than 8x8 use a
+// single window over the whole plane. Exact frames give 1.
+struct Ssim {
+    static constexpr int kWin = 8;
+    static constexpr double kC1 = 0.01 * 0.01 * 255.0 * 255.0;
+    static constexpr double kC2 = 0.03 * 0.03 * 255.0 * 255.0;
+
+    double sum = 0.0;
+    uint64_t windows = 0;
+
+    void add(const lh_picture& a, const lh_picture& b)
+    {
+        const int w = a.width, h = a.height;
+        const int win = std::min(kWin, std::min(w, h));
+        const int n = win * win;
+        for (int y0 = 0; y0 + win <= h; ++y0)
+            for (int x0 = 0; x0 + win <= w; ++x0) {
+                double sa = 0.0, sb = 0.0;
+                for (int y = 0; y < win; ++y) {
+                    const uint8_t* pa = a.plane[0] + size_t(y0 + y) * size_t(a.stride[0]) + x0;
+                    const uint8_t* pb = b.plane[0] + size_t(y0 + y) * size_t(b.stride[0]) + x0;
+                    for (int x = 0; x < win; ++x) {
+                        sa += pa[x];
+                        sb += pb[x];
+                    }
+                }
+                const double ma = sa / n, mb = sb / n;
+                double saa = 0.0, sbb = 0.0, sab = 0.0;
+                for (int y = 0; y < win; ++y) {
+                    const uint8_t* pa = a.plane[0] + size_t(y0 + y) * size_t(a.stride[0]) + x0;
+                    const uint8_t* pb = b.plane[0] + size_t(y0 + y) * size_t(b.stride[0]) + x0;
+                    for (int x = 0; x < win; ++x) {
+                        const double da = pa[x] - ma, db = pb[x] - mb;
+                        saa += da * da;
+                        sbb += db * db;
+                        sab += da * db;
+                    }
+                }
+                const double va = saa / n, vb = sbb / n, cov = sab / n;
+                sum += ((2.0 * ma * mb + kC1) * (2.0 * cov + kC2)) /
+                       ((ma * ma + mb * mb + kC1) * (va + vb + kC2));
+                ++windows;
+            }
+    }
+
+    double value() const { return windows ? sum / double(windows) : 1.0; }
+};
+
+void print_ssim(const Ssim& ssim)
+{
+    std::fprintf(stderr, "SSIM (mean): Y %.4f\n", ssim.value());
+}
+
 double bits_per_pixel(uint64_t bytes, uint64_t frames, int width, int height)
 {
     if (frames == 0) return 0.0;
@@ -282,6 +340,7 @@ int cmd_encode(const Options& opt)
     if (!writer.open(out.get(), ivf, &error)) return fail(opt.output, error);
 
     Psnr psnr;
+    Ssim ssim;
     uint64_t bytes = 0;
     uint32_t frames = 0;
     lh_picture picture, reconstruction;
@@ -294,9 +353,10 @@ int cmd_encode(const Options& opt)
         status = lh_encode(encoder.get(), &picture, 0, packet.data(), packet.size(), &size, nullptr);
         if (status != LH_OK) return fail("frame " + std::to_string(frames) + ": " + lh_status_string(status));
         if (!writer.write_frame(packet.data(), size, &error)) return fail(opt.output, error);
-        if (opt.psnr) {
+        if (opt.psnr || opt.ssim) {
             lh_encoder_reconstruction(encoder.get(), &reconstruction);
-            psnr.add(picture, reconstruction);
+            if (opt.psnr) psnr.add(picture, reconstruction);
+            if (opt.ssim) ssim.add(picture, reconstruction);
         }
         bytes += size;
         ++frames;
@@ -307,6 +367,7 @@ int cmd_encode(const Options& opt)
     in.close(&error);
 
     if (opt.psnr) print_psnr(psnr);
+    if (opt.ssim) print_ssim(ssim);
     const double fps = seconds > 0.0 ? double(frames) / seconds : 0.0;
     std::fprintf(stderr, "encoded %u frames, %llu bytes, %.3f bits/pixel, %.1f frames/s\n", frames,
                  static_cast<unsigned long long>(bytes), bits_per_pixel(bytes, frames, ivf.width, ivf.height), fps);

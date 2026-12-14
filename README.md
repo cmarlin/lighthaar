@@ -74,7 +74,7 @@ hostile file can ask for.
 files. No dependency beyond the C++ standard library.
 
 ```sh
-lighthaar encode [-q QUANT] [-g INTRA_PERIOD] [-t TILE_SHIFT] [--psnr] IN.y4m OUT.ivf
+lighthaar encode [-q QUANT] [-g INTRA_PERIOD] [-t TILE_SHIFT] [--psnr] [--ssim] IN.y4m OUT.ivf
 lighthaar decode IN.ivf OUT.y4m
 lighthaar info IN.ivf
 ```
@@ -87,8 +87,10 @@ lighthaar info IN.ivf
   frame, default 6.
 - `--psnr`: also prints the mean PSNR of the Y, U and V planes of the
   encoded pictures.
-- `-q`, `-g`, `-t` and `--psnr` are only accepted by `encode`: with `decode`
-  or `info` they are a usage error (exit code 2).
+- `--ssim`: also prints the mean SSIM of the luma plane, over sliding 8x8
+  windows.
+- `-q`, `-g`, `-t`, `--psnr` and `--ssim` are only accepted by `encode`: with
+  `decode` or `info` they are a usage error (exit code 2).
 - A file name `-` reads stdin or writes stdout, so the tool fits in a pipe,
   for instance `ffmpeg -i in.mp4 -pix_fmt yuv420p -f yuv4mpegpipe - |
   lighthaar encode -q 8 - out.ivf`.
